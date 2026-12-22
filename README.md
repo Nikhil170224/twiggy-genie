@@ -2,7 +2,7 @@
 
 Order food from any AI assistant, over MCP.
 
-Live link: coming in Phase 0
+Live link: [Twiggy Genie live app](https://twiggy-genie-one-kappa.vercel.app/)
 
 ## Run Locally
 
