@@ -1,15 +1,15 @@
 # Project State — Twiggy Genie
 
-Last updated: 23 Dec 2026 (Phase 0 done, Phase 1 next)
+Last updated: 23 Dec 2026 (Phase 1 done locally, Phase 2 next)
 Repo: https://github.com/Nikhil170224/twiggy-genie
 Live: https://twiggy-genie-one-kappa.vercel.app
 
 ## Current phase
-Phase 1 — DB schema + seed (not started).
+Phase 2 — auth, profile, eval token, MCP spike (not started).
 
 ## Phase status
 - [x] Phase 0 (22 Dec): repo/design/skeleton/deploy
-- [ ] Phase 1 (23 Dec): DB schema + seed
+- [x] Phase 1 (23 Dec): DB schema + seed
 - [ ] Phase 2 (23 Dec): auth, profile, eval token, MCP spike
 - [ ] Phase 3 (24 Dec): commerce core search/menu/cart
 - [ ] Phase 4 (24 Dec): guardrails, preview/place, simulator
@@ -23,20 +23,32 @@ Phase 1 — DB schema + seed (not started).
 - Next.js 16.5.3 skeleton, dataset in data/, AGENTS.md + ARCHITECTURE.md.
 - Build + lint pass. First commit pushed. Vercel production live,
   /api/health verified live.
+- Neon Postgres connected. Prisma 7.10.1 schema with 8 tables,
+  migration 20261223105523_init applied.
+- Seed verified twice: exactly 120 restaurants, 3,000 dishes,
+  sample IDs R001 and D0001 preserved. Seed is idempotent.
+- Local build + lint pass. Local /api/health returns db:"connected".
+- Generated Prisma client is ignored by Git and ESLint;
+  postinstall regenerates it.
 
 ## Decisions
 - Stack: Next.js + TS + Postgres/Prisma + MCP TS SDK + Vercel AI SDK, Vercel deploy.
 - Builder: Antigravity primary (free weekly quota), Cursor Free untouched backup.
 - Design rules locked in AGENTS.md.
+- DATABASE_URL is pooled for the app. DIRECT_URL is direct for
+  Prisma CLI, migrations, and seed setup.
 
 ## Quota log (Antigravity weekly % remaining)
 - 22 Dec before Phase 0: 100%
 - After Phase 0: 97%
+- After Phase 1: 92%
 
 ## Known issues
 - Vercel GitHub App not installed yet, so auto-deploy on push is off.
   Deploy manually with `vercel --prod` until connected.
+- Phase 1 live /api/health still needs verification after deploy.
 
 ## Exact next step
-Phase 1 prompt pack from Muse (Neon + Prisma schema + seed).
-Do not start Phase 1 without the pack.
+Commit and push Phase 1, deploy with `vercel --prod`, verify live
+/api/health shows db:"connected", answer Phase 1 checkpoint
+questions, then Phase 2 prompt pack from Muse.
