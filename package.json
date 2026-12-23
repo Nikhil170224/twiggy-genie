@@ -8,15 +8,21 @@
     "start": "next start",
     "lint": "eslint",
     "postinstall": "prisma generate",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:seed": "tsx prisma/seed.ts",
+    "smoke:phase2": "tsx scripts/phase2-smoke.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "@neondatabase/serverless": "1.2.2",
     "@prisma/adapter-neon": "7.10.1",
     "@prisma/client": "7.10.1",
+    "bcryptjs": "3.0.3",
+    "jose": "6.3.1",
+    "mcp-handler": "2.6.0",
     "next": "16.5.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
