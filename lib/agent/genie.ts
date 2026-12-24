@@ -12,20 +12,20 @@ export type GenieEvent =
   | { type: "tool-call"; tool: string; summary: string }
   | { type: "tool-result"; tool: string; summary: string; ok: boolean }
   | {
-      type: "confirmation";
-      confirmation_id: string;
-      total: number;
-      expires_at: string | null;
-    }
+    type: "confirmation";
+    confirmation_id: string;
+    total: number;
+    expires_at: string | null;
+  }
   | { type: "ack-required"; total: number; warning_codes: string[] }
   | { type: "cart-changed" }
   | {
-      type: "order-placed";
-      order_id: string;
-      status: string;
-      total: number | null;
-      eta_minutes: number | null;
-    }
+    type: "order-placed";
+    order_id: string;
+    status: string;
+    total: number | null;
+    eta_minutes: number | null;
+  }
   | { type: "error"; message: string }
   | { type: "done" };
 
@@ -234,9 +234,9 @@ export async function runGenieTurn(input: {
 
     const pendingAcknowledgement =
       pendingConfirmation === null &&
-      typeof input.pendingAcknowledgementTotal === "number" &&
-      Number.isFinite(input.pendingAcknowledgementTotal) &&
-      input.pendingAcknowledgementTotal > 0
+        typeof input.pendingAcknowledgementTotal === "number" &&
+        Number.isFinite(input.pendingAcknowledgementTotal) &&
+        input.pendingAcknowledgementTotal > 0
         ? { total: input.pendingAcknowledgementTotal }
         : null;
 
@@ -264,8 +264,8 @@ export async function runGenieTurn(input: {
       }),
       messages: input.messages,
       tools: tools as unknown as ToolSet,
-      stopWhen: isStepCount(10),
-      onError: () => {},
+      stopWhen: isStepCount(16),
+      onError: () => { },
     });
 
     for await (const part of result.stream) {
@@ -328,12 +328,12 @@ export async function runGenieTurn(input: {
             ) {
               const warningCodes = Array.isArray(payload.warnings)
                 ? payload.warnings
-                    .map((w) =>
-                      isPlainObject(w) && typeof w.code === "string"
-                        ? w.code
-                        : null,
-                    )
-                    .filter((c): c is string => c !== null)
+                  .map((w) =>
+                    isPlainObject(w) && typeof w.code === "string"
+                      ? w.code
+                      : null,
+                  )
+                  .filter((c): c is string => c !== null)
                 : [];
               input.onEvent({
                 type: "ack-required",
@@ -395,7 +395,7 @@ export async function runGenieTurn(input: {
     });
   } finally {
     if (client) {
-      await client.close().catch(() => {});
+      await client.close().catch(() => { });
     }
     input.onEvent({ type: "done" });
   }
