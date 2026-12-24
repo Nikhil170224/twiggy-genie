@@ -1,0 +1,742 @@
+"use client";
+
+import Link from "next/link";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+
+interface UserProfile {
+  id: string;
+  email: string;
+  name: string | null;
+  city: string;
+  diet: string;
+  allergens: string[];
+  default_budget: number | null;
+}
+
+interface CartItem {
+  dish_id: string;
+  name: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+}
+
+interface CartWarning {
+  code: string;
+  message: string;
+}
+
+interface CartSummary {
+  restaurant: { id: string; name: string } | null;
+  items: CartItem[];
+  items_total: number;
+  delivery_fee: number;
+  total: number;
+  eta_minutes: number | null;
+  warnings: CartWarning[];
+}
+
+interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+type DisplayItem =
+  | { id: string; kind: "user"; text: string }
+  | { id: string; kind: "assistant"; text: string }
+  | {
+    id: string;
+    kind: "tool";
+    tool: string;
+    summary: string;
+    pending: boolean;
+    ok?: boolean;
+  };
+
+interface PendingConfirmation {
+  confirmation_id: string;
+  total: number;
+}
+
+interface PendingAcknowledgement {
+  total: number;
+}
+
+interface LastOrder {
+  order_id: string;
+  status: string;
+  total: number | null;
+  eta_minutes: number | null;
+}
+
+const SUGGESTIONS = [
+  "Something spicy and veg under ₹300",
+  "Bhai kuch tasty khana hai, budget 400 ke andar",
+  "Order something nice",
+];
+
+function formatProfileLine(p: UserProfile): string {
+  const parts: string[] = [p.city, p.diet];
+  if (p.allergens.length > 0) {
+    parts.push(p.allergens.map((a) => `no ${a}`).join(", "));
+  } else {
+    parts.push("no allergies set");
+  }
+  if (p.default_budget !== null) {
+    parts.push(`budget ₹${p.default_budget}`);
+  }
+  return parts.join(" · ");
+}
+
+export default function GeniePage() {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [displayItems, setDisplayItems] = useState<DisplayItem[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
+  const [cart, setCart] = useState<CartSummary | null>(null);
+  const [pendingConfirmation, setPendingConfirmation] =
+    useState<PendingConfirmation | null>(null);
+  const [pendingAcknowledgement, setPendingAcknowledgement] =
+    useState<PendingAcknowledgement | null>(null);
+  const [lastOrder, setLastOrder] = useState<LastOrder | null>(null);
+  const [orderStatus, setOrderStatus] = useState<string | null>(null);
+
+  const idCounter = useRef(1);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [lastUserText, setLastUserText] = useState<string | null>(null);
+  const nextId = () => `item-${idCounter.current++}`;
+
+  async function fetchCart() {
+    try {
+      const res = await fetch("/api/cart");
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => ({}))) as {
+        cart?: CartSummary;
+      };
+      if (data.cart) setCart(data.cart);
+    } catch {
+      // Ignore transient cart refresh errors.
+    }
+  }
+
+  async function loadSession() {
+    try {
+      const res = await fetch("/api/auth/me");
+      if (res.status === 401) {
+        setProfile(null);
+        return;
+      }
+      if (!res.ok) {
+        setProfile(null);
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        user?: UserProfile;
+      };
+      if (data.user) {
+        setProfile(data.user);
+        await fetchCart();
+      }
+    } finally {
+      setAuthChecked(true);
+    }
+  }
+
+  useEffect(() => {
+    loadSession();
+  }, []);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [displayItems, busy]);
+
+  useEffect(() => {
+    if (!lastOrder) return;
+    const currentStatus = orderStatus ?? lastOrder.status;
+    if (currentStatus === "DELIVERED" || currentStatus === "CANCELLED") {
+      return;
+    }
+
+    let polls = 0;
+    const maxPolls = 72;
+    const interval = setInterval(async () => {
+      polls += 1;
+      if (polls > maxPolls) {
+        clearInterval(interval);
+        return;
+      }
+      try {
+        const res = await fetch(
+          `/api/orders/${encodeURIComponent(lastOrder.order_id)}`,
+        );
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          order?: { status?: string };
+        };
+        const nextStatus = data.order?.status;
+        if (typeof nextStatus === "string") {
+          setOrderStatus(nextStatus);
+          if (nextStatus === "DELIVERED" || nextStatus === "CANCELLED") {
+            clearInterval(interval);
+          }
+        }
+      } catch {
+        // Ignore transient poll errors.
+      }
+    }, 5000);
+
+    return () => clearInterval(interval);
+  }, [lastOrder, orderStatus]);
+
+  async function handleDemoGuest() {
+    setDemoLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/auth/demo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) {
+        setError("Could not start demo session. Please try again.");
+        return;
+      }
+      await loadSession();
+    } catch {
+      setError("Network error while starting demo session.");
+    } finally {
+      setDemoLoading(false);
+    }
+  }
+
+  async function sendTurn(text: string, isRetry: boolean) {
+    const trimmed = text.trim();
+    if (!trimmed || busy || !profile) return;
+
+    setError(null);
+    setBusy(true);
+    setLastUserText(trimmed);
+
+    const historyToSend: ChatMessage[] = isRetry
+      ? messages
+      : [...messages, { role: "user", content: trimmed }];
+
+    if (!isRetry) {
+      setMessages(historyToSend);
+      setDisplayItems((prev) => [
+        ...prev,
+        { id: nextId(), kind: "user", text: trimmed },
+      ]);
+      setInput("");
+    }
+
+    const assistantId = nextId();
+    setDisplayItems((prev) => [
+      ...prev,
+      { id: assistantId, kind: "assistant", text: "" },
+    ]);
+
+    const confirmationToSend = pendingConfirmation;
+    const acknowledgementToSend = pendingAcknowledgement;
+    setPendingConfirmation(null);
+    setPendingAcknowledgement(null);
+
+    let assistantText = "";
+    let sawError = false;
+    let finished = false;
+
+    const finalize = () => {
+      if (finished) return;
+      finished = true;
+      setBusy(false);
+
+      if (assistantText.trim().length > 0) {
+        setMessages((prev) => [
+          ...prev,
+          { role: "assistant", content: assistantText },
+        ]);
+      } else if (!sawError) {
+        setError("Genie did not reply. Please try again.");
+      }
+
+      fetchCart();
+    };
+
+    try {
+      const body: Record<string, unknown> = { messages: historyToSend };
+      if (confirmationToSend) {
+        body.pending_confirmation = {
+          confirmation_id: confirmationToSend.confirmation_id,
+        };
+      }
+      if (acknowledgementToSend) {
+        body.pending_acknowledgement = {
+          total: acknowledgementToSend.total,
+        };
+      }
+
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+      if (!res.ok || !res.body) {
+        const errData = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
+        sawError = true;
+        setError(
+          errData?.error?.message ?? "Could not reach Genie. Please try again.",
+        );
+        setDisplayItems((prev) => prev.filter((item) => item.id !== assistantId));
+        setBusy(false);
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      const handleEvent = (ev: Record<string, unknown>) => {
+        switch (ev.type) {
+          case "text-delta": {
+            if (typeof ev.text === "string" && ev.text) {
+              assistantText += ev.text;
+              const delta = ev.text;
+              setDisplayItems((prev) =>
+                prev.map((item) =>
+                  item.id === assistantId && item.kind === "assistant"
+                    ? { ...item, text: item.text + delta }
+                    : item,
+                ),
+              );
+            }
+            break;
+          }
+          case "tool-call": {
+            const tool = typeof ev.tool === "string" ? ev.tool : "tool";
+            const summary =
+              typeof ev.summary === "string" ? ev.summary : `Using ${tool}…`;
+            setDisplayItems((prev) => [
+              ...prev,
+              { id: nextId(), kind: "tool", tool, summary, pending: true },
+            ]);
+            break;
+          }
+          case "tool-result": {
+            const tool = typeof ev.tool === "string" ? ev.tool : "tool";
+            const summary = typeof ev.summary === "string" ? ev.summary : "Done";
+            const ok = Boolean(ev.ok);
+            setDisplayItems((prev) => {
+              const idx = [...prev]
+                .map((item, i) => ({ item, i }))
+                .reverse()
+                .find(
+                  ({ item }) =>
+                    item.kind === "tool" && item.tool === tool && item.pending,
+                )?.i;
+              if (idx !== undefined) {
+                return prev.map((item, i) =>
+                  i === idx && item.kind === "tool"
+                    ? { ...item, summary, pending: false, ok }
+                    : item,
+                );
+              }
+              return [
+                ...prev,
+                { id: nextId(), kind: "tool", tool, summary, pending: false, ok },
+              ];
+            });
+            break;
+          }
+          case "confirmation": {
+            if (
+              typeof ev.confirmation_id === "string" &&
+              typeof ev.total === "number"
+            ) {
+              setPendingConfirmation({
+                confirmation_id: ev.confirmation_id,
+                total: ev.total,
+              });
+            }
+            break;
+          }
+          case "ack-required": {
+            if (typeof ev.total === "number") {
+              setPendingAcknowledgement({ total: ev.total });
+            }
+            break;
+          }
+          case "cart-changed": {
+            fetchCart();
+            break;
+          }
+          case "order-placed": {
+            if (typeof ev.order_id === "string") {
+              const status =
+                typeof ev.status === "string" ? ev.status : "PLACED";
+              setLastOrder({
+                order_id: ev.order_id,
+                status,
+                total: typeof ev.total === "number" ? ev.total : null,
+                eta_minutes:
+                  typeof ev.eta_minutes === "number" ? ev.eta_minutes : null,
+              });
+              setOrderStatus(status);
+              setPendingConfirmation(null);
+              setPendingAcknowledgement(null);
+            }
+            break;
+          }
+          case "error": {
+            sawError = true;
+            setError(
+              typeof ev.message === "string"
+                ? ev.message
+                : "Something went wrong. Please try again.",
+            );
+            break;
+          }
+          case "done": {
+            finalize();
+            break;
+          }
+          default:
+            break;
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const trimmedLine = line.trim();
+          if (!trimmedLine) continue;
+          try {
+            const parsed = JSON.parse(trimmedLine);
+            if (parsed && typeof parsed === "object") {
+              handleEvent(parsed as Record<string, unknown>);
+            }
+          } catch {
+            // Ignore malformed NDJSON lines.
+          }
+        }
+      }
+
+      if (buffer.trim()) {
+        try {
+          const parsed = JSON.parse(buffer.trim());
+          if (parsed && typeof parsed === "object") {
+            handleEvent(parsed as Record<string, unknown>);
+          }
+        } catch {
+          // Ignore trailing partial line.
+        }
+      }
+
+      finalize();
+    } catch {
+      sawError = true;
+      setError("Could not reach Genie. Please try again.");
+      setBusy(false);
+    }
+  }
+
+  function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendTurn(input, false);
+    }
+  }
+
+  const hasAssistantTextInCurrentTurn =
+    displayItems.length > 0 &&
+    displayItems.some(
+      (item, idx) =>
+        idx === displayItems.length - 1 &&
+        item.kind === "assistant" &&
+        item.text.length > 0,
+    );
+
+  return (
+    <div className="flex min-h-screen flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50">
+      <header className="border-b border-zinc-200 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight">Twiggy Genie</h1>
+            {profile && (
+              <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                {formatProfileLine(profile)}
+              </p>
+            )}
+          </div>
+          <nav className="flex items-center gap-4 text-sm">
+            <Link href="/" className="underline">
+              Home
+            </Link>
+            {profile ? (
+              <Link href="/profile" className="underline">
+                Profile
+              </Link>
+            ) : (
+              <>
+                <Link href="/login" className="underline">
+                  Login
+                </Link>
+                <Link href="/signup" className="underline">
+                  Sign up
+                </Link>
+              </>
+            )}
+          </nav>
+        </div>
+      </header>
+
+      {authChecked && !profile && (
+        <section className="mx-auto mt-6 w-full max-w-xl rounded-lg border border-zinc-200 bg-white p-6 text-center dark:border-zinc-800 dark:bg-zinc-900">
+          <h2 className="text-lg font-semibold">Start ordering with Genie</h2>
+          <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+            Continue as a demo guest (Delhi · veg · no peanut · budget ₹500) or
+            sign in with your account.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={handleDemoGuest}
+              disabled={demoLoading}
+              className="rounded bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+            >
+              {demoLoading ? "Starting…" : "Continue as demo guest"}
+            </button>
+            <Link
+              href="/login"
+              className="rounded border border-zinc-300 px-4 py-2 text-sm font-medium dark:border-zinc-700"
+            >
+              Login
+            </Link>
+            <Link
+              href="/signup"
+              className="rounded border border-zinc-300 px-4 py-2 text-sm font-medium dark:border-zinc-700"
+            >
+              Sign up
+            </Link>
+          </div>
+        </section>
+      )}
+
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 md:flex-row">
+        <section className="flex min-h-[60vh] flex-1 flex-col rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="flex-1 space-y-3 overflow-y-auto p-4">
+            {displayItems.length === 0 && (
+              <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                Tell Genie what you feel like eating.
+              </p>
+            )}
+
+            {displayItems.map((item) => {
+              if (item.kind === "user") {
+                return (
+                  <div key={item.id} className="flex justify-end">
+                    <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-zinc-900 px-4 py-2 text-sm text-white dark:bg-zinc-100 dark:text-zinc-900">
+                      {item.text}
+                    </div>
+                  </div>
+                );
+              }
+              if (item.kind === "tool") {
+                return (
+                  <div key={item.id} className="flex justify-start">
+                    <span className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                      {item.pending ? (
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
+                      ) : item.ok ? (
+                        <span className="text-green-600 dark:text-green-400">
+                          ✓
+                        </span>
+                      ) : (
+                        <span className="text-red-600 dark:text-red-400">✗</span>
+                      )}
+                      <span>{item.summary}</span>
+                    </span>
+                  </div>
+                );
+              }
+              if (!item.text) return null;
+              return (
+                <div key={item.id} className="flex justify-start">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-bl-sm bg-zinc-100 px-4 py-2 text-sm text-zinc-900 dark:bg-zinc-800 dark:text-zinc-50">
+                    {item.text}
+                  </div>
+                </div>
+              );
+            })}
+
+            {busy && !hasAssistantTextInCurrentTurn && (
+              <div className="flex justify-start">
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Genie is thinking…
+                </p>
+              </div>
+            )}
+
+            <div ref={bottomRef} />
+          </div>
+
+          {error && (
+            <div className="mx-4 mb-2 flex items-center justify-between gap-3 rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+              <span>{error}</span>
+              {lastUserText && (
+                <button
+                  type="button"
+                  onClick={() => sendTurn(lastUserText, true)}
+                  disabled={busy}
+                  className="shrink-0 rounded border border-red-400 px-2 py-1 text-xs font-medium disabled:opacity-50"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="border-t border-zinc-200 p-3 dark:border-zinc-800">
+            <div className="mb-2 flex flex-wrap gap-2">
+              {SUGGESTIONS.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  disabled={busy || !profile}
+                  onClick={() => sendTurn(s, false)}
+                  className="rounded-full border border-zinc-300 px-3 py-1 text-xs text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex gap-2">
+              <textarea
+                rows={2}
+                value={input}
+                disabled={busy || !profile}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder={
+                  profile
+                    ? "Ask Genie to find or order food…"
+                    : "Start as demo guest or log in first"
+                }
+                className="flex-1 resize-none rounded border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-50"
+              />
+              <button
+                type="button"
+                disabled={busy || !profile || !input.trim()}
+                onClick={() => sendTurn(input, false)}
+                className="self-end rounded bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+              >
+                Send
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <aside className="flex w-full flex-col gap-4 md:w-80">
+          <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold">Cart</h2>
+              <button
+                type="button"
+                onClick={fetchCart}
+                disabled={!profile}
+                className="cursor-pointer rounded border border-zinc-300 px-2 py-1 text-xs font-medium hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              >
+                Refresh
+              </button>
+            </div>
+
+            {!cart || cart.items.length === 0 ? (
+              <p className="mt-3 text-sm text-zinc-500 dark:text-zinc-400">
+                Your cart is empty
+              </p>
+            ) : (
+              <div className="mt-3 space-y-2 text-sm">
+                {cart.restaurant && (
+                  <p className="font-medium">{cart.restaurant.name}</p>
+                )}
+                <ul className="space-y-1 border-b border-zinc-200 pb-2 dark:border-zinc-800">
+                  {cart.items.map((item) => (
+                    <li
+                      key={item.dish_id}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <span>
+                        {item.quantity} × {item.name}
+                      </span>
+                      <span>₹{item.line_total}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex justify-between text-xs text-zinc-600 dark:text-zinc-400">
+                  <span>Items total</span>
+                  <span>₹{cart.items_total}</span>
+                </div>
+                <div className="flex justify-between text-xs text-zinc-600 dark:text-zinc-400">
+                  <span>Delivery fee</span>
+                  <span>₹{cart.delivery_fee}</span>
+                </div>
+                <div className="flex justify-between font-semibold">
+                  <span>Total</span>
+                  <span>₹{cart.total}</span>
+                </div>
+                {cart.eta_minutes !== null && (
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                    ETA: {cart.eta_minutes} min
+                  </p>
+                )}
+                {cart.warnings.length > 0 && (
+                  <ul className="space-y-1 pt-1">
+                    {cart.warnings.map((w) => (
+                      <li
+                        key={w.code}
+                        className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                      >
+                        {w.message}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+
+          {lastOrder && (
+            <div className="rounded-lg border border-zinc-200 bg-white p-4 text-sm dark:border-zinc-800 dark:bg-zinc-900">
+              <h2 className="font-semibold">Latest Order</h2>
+              <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-400">
+                ID: {lastOrder.order_id.slice(0, 12)}
+              </p>
+              <p className="mt-1 font-medium">
+                Status: {orderStatus ?? lastOrder.status}
+              </p>
+              {lastOrder.total !== null && (
+                <p className="mt-1 text-xs">Total: ₹{lastOrder.total}</p>
+              )}
+              {lastOrder.eta_minutes !== null && (
+                <p className="mt-1 text-xs">
+                  ETA: {lastOrder.eta_minutes} min
+                </p>
+              )}
+            </div>
+          )}
+        </aside>
+      </main>
+    </div>
+  );
+}
