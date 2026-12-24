@@ -99,6 +99,7 @@ model OrderConfirmation {
   cartHash             String    @map("cart_hash")
   total                Int
   warningsAcknowledged Boolean   @map("warnings_acknowledged")
+  address              String?   @map("address")
   expiresAt            DateTime  @map("expires_at")
   usedAt               DateTime? @map("used_at")
   orderId              String?   @unique @map("order_id")
