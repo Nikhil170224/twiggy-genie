@@ -1,58 +1,101 @@
 # Project State — Twiggy Genie
 
-Last updated: 24 Dec 2026 (Phase 4 done locally, commit/deploy/live verification next)
+Last updated: 24 Dec 2026 (Phase 5 done locally, commit/deploy/live verification next)
 Repo: https://github.com/Nikhil170224/twiggy-genie
 Live: https://twiggy-genie-one-kappa.vercel.app
 
 ## Current phase
-Phase 4 closeout — commit, push, manual Vercel deploy, live verification, checkpoint.
-Phase 5 next: full MCP ordering tools, MCP contract tests, and agent spike.
+Phase 5 closeout — full MCP server done locally. Next: commit, push,
+manual deploy, live verification, Phase 5 checkpoint. Phase 6 next after
+that: Genie streaming chat UI.
 
 ## Phase status
-- [done] Phase 0 (22 Dec): repo, design lock, Next.js skeleton, dataset, context files, first Vercel deploy.
-- [done] Phase 1 (23 Dec): Neon Postgres, Prisma schema, idempotent seed with 120 restaurants and 3,000 dishes. Commit 25cee96. Live health verified with db:"connected".
-- [done] Phase 2 (23 Dec): signup, login, profile, demo guest, eval token, authenticated MCP whoami spike. Commit d46befe. Live-verified, including MCP Inspector whoami.
-- [done] Phase 3 (23 Dec): commerce core for restaurant search, menu safety marking, cart, ETA, money, diet/allergen hard blocks, GET /api/cart. Commit 6220134. Live-verified. Checkpoint complete 24 Dec.
-- [done locally] Phase 4 (24 Dec): previewOrder, placeOrder, confirmation flow, warnings acknowledgement gate, lifecycle simulator, trackOrder, cancelOrder, GET /api/orders/[id].
-- [ ] Phase 5 (25 Dec): full MCP ordering tools, contract tests, agent spike.
-- [ ] Phase 6 (25 Dec): Genie streaming chat, tool trace, live cart panel, multi-turn edits.
-- [ ] Phase 7 (26 Dec): evals, README, architecture docs, full regression, bonus only if core is green.
-- [ ] Phase 8 (27 Dec): final live verification, submit by noon, walkthrough mock.
+- [x] Phase 0 (22 Dec): repo/design/skeleton/context files/first deploy.
+- [x] Phase 1 (23 Dec): Neon Postgres + Prisma 7 schema + idempotent seed
+  (120 restaurants, 3,000 dishes, dataset IDs kept). Commit 25cee96,
+  live-verified, checkpoint complete.
+- [x] Phase 2 (23 Dec): signup/login/profile/eval token/demo guest +
+  authenticated MCP whoami spike. Commit d46befe, live-verified,
+  checkpoint complete.
+- [x] Phase 3 (23 Dec): commerce core — restaurant search, menu safety
+  marking, one-restaurant cart, ETA, money, diet/allergen hard blocks,
+  GET /api/cart. Commit 6220134, live-verified, checkpoint complete.
+- [x] Phase 4 (24 Dec): preview/place confirmation flow, warnings gate,
+  lifecycle simulator, track/cancel, GET /api/orders/[id].
+  Commit 916586a, live-verified, checkpoint complete.
+- [x] Phase 5 (24 Dec, started early): full MCP server at /mcp with
+  12 tools (8 required + update_cart_item/remove_from_cart/clear_cart +
+  whoami), thin wrappers on the commerce core, MCP contract test,
+  Gemini agent spike. Done locally, not yet committed/deployed.
+- [ ] Phase 6: Genie streaming chat, tool trace, live cart panel,
+  multi-turn edits, clarifying question, preview-before-order, Hinglish.
+- [ ] Phase 7: eval script (40 intents), README/ARCHITECTURE, regression.
+- [ ] Phase 8: final live verification, submit by 27 Dec noon,
+  walkthrough mock. Repo + live link due 27 Dec 11:59 PM IST.
 
-## Phase 4 verification
-- Migration applied: 20261224085111_confirmation_address.
-- Prisma Client regenerated successfully with Prisma 7.10.1.
-- npm run build: pass. Route /api/orders/[id] present.
+## Phase 5 verification (local, 24 Dec night)
+- AI SDK pinned exactly: ai@7.1.20, @ai-sdk/mcp@2.0.119,
+  @ai-sdk/google@4.0.149. Model: gemini-3.5-flash-lite.
+- Env: GEMINI_API_KEY + LLM_MODEL + APP_URL in local .env; on Vercel the
+  Gemini key is a Secret (Production only), LLM_MODEL and APP_URL are
+  Config. Secret values are never in chat, README, or git.
+- First build failed TypeScript in scripts/llm-smoke.ts (MCP client tools
+  type not assignable to AI SDK ToolSet). Fixed by hand, zero quota:
+  import type ToolSet from "ai" and pass
+  tools: tools as unknown as ToolSet. Remember this pattern for Phase 6.
+- npm run build: PASS, /mcp in route list.
 - npm run lint: clean.
-- npm run smoke:phase4: 16/16 PASS.
-- npm run smoke:phase3: 20/20 PASS.
-- npm run smoke:phase2 against http://localhost:3000: PASS.
-- GET /api/orders/test-id without token: HTTP 401, code UNAUTHORIZED.
+- npm run test:mcp: 16 passed, 0 failed (12 tools listed, whoami,
+  search, menu safety marking, add/view cart, unsafe dish blocked with
+  ALLERGEN_VIOLATION, warnings gate, acknowledged confirmation,
+  place PLACED, idempotent retry, track, idempotent cancel, made-up
+  confirmation rejected, cross-user NOT_FOUND, missing auth HTTP 401,
+  camelCase restaurantId alias).
+- npm run smoke:llm: PASS — Gemini called whoami and search_restaurants
+  through our own /mcp and answered from real tool data.
+- npm run smoke:phase4: 16/16 PASS. npm run smoke:phase3: 20/20 PASS.
+- MCP Inspector 1.0.9 local: connected to http://localhost:3000/mcp with
+  a fresh eval token, 12 tools listed, search_restaurants with empty
+  input returned 10 restaurants.
 
-## Important implementation notes
-- Confirmation id is issued by previewOrder, expires after 10 minutes, is single-use, and is tied to the exact cart through a SHA-256 cart hash.
-- Warnings gate: over profile budget, over max_total, or over ₹2,000 requires acknowledgement before a confirmation id is issued.
-- placeOrder is idempotent: retrying with the same confirmation id returns the same order with already_placed:true.
-- placeOrder re-checks restaurant open state and diet/allergen safety before creating the order.
-- Order status is computed from placed_at on read. Only CANCELLED is stored as a user action.
-- Another user's order or confirmation looks exactly like a non-existent one.
-- MCP whoami remains the only MCP tool until Phase 5.
+## Implementation notes
+- MCP tools are thin wrappers: identity only from the bearer token
+  (ctx.http?.authInfo?.extra?.userId), fresh user row loaded per call,
+  one commerce-core function per tool, no guardrail logic in MCP layer.
+- Success returns structuredContent + text JSON. Failure returns
+  isError with { error: { code, message, next_action } }.
+- Snake_case canonical inputs; camelCase aliases dishId, restaurantId,
+  orderId, confirmationId accepted; conflicting values rejected.
+- Restaurant description, lat, lng are never returned by any tool.
+- Confirmation id: 10-minute expiry, single use, tied to cart hash;
+  retry returns already_placed: true. Warnings gate needs
+  acknowledge_warnings: true before a confirmation id is issued.
+- Order status is computed from placed_at (simulator); only CANCELLED
+  is stored. Cross-user order/confirmation access returns NOT_FOUND /
+  CONFIRMATION_INVALID, never another user's data.
 
 ## Antigravity quota log
-- Before Phase 0: 100% left.
-- After Phase 0: 97% left.
-- After Phase 1: 92% left.
-- After Phase 2: 80% left.
-- After Phase 3: 67% left.
-- After Phase 4: 56% left.
-- Phase 4 used 11%, inside the 12% phase limit.
-- Keep Cursor Free untouched as backup unless Antigravity quota fails.
+100% start -> 97% after Phase 0 -> 92% after Phase 1 -> 80% after
+Phase 2 -> 67% after Phase 3 -> 56% after Phase 4 -> 43% after Phase 5.
+Phase 5 used 13%, inside its 15% limit. No Phase 5 fix prompt used.
+Cursor Free stays untouched as backup. Phase 6 should burn at most
+about 18% to finish with at least 25% left.
 
 ## Known issues
-- Vercel GitHub App/auto-deploy is not connected. Deploy manually with vercel --prod after every phase.
-- MCP Inspector 1.0.9 is a local testing tool only. Do not upgrade it before submission.
-- app/layout.tsx title still needs verification: it should say "Twiggy Genie", not "Create Next App".
-- Phase 0 checkpoint answers are still owed. Teach briefly before asking; do not block Phase 5 for them.
+- Vercel auto-deploy is still off (GitHub App not connected). Deploys
+  are manual: vercel --prod.
+- MCP Inspector 1.0.9 is a local test tool only; do not upgrade before
+  the 27 Dec submission.
+- Gemini key on Vercel is Production only, so Preview deployments may
+  not have it. Production is the judges' live app.
+- app/layout.tsx title still needs verification ("Twiggy Genie", not
+  "Create Next App").
+- Phase 0 checkpoint answers still owed. Teach briefly before asking;
+  do not block Phase 6.
 
 ## Exact next step
-Stage and inspect files, commit Phase 4, push, deploy manually with vercel --prod, verify live health, live Phase 2 smoke, and live GET /api/orders/test-id without token returning 401. Then complete the Phase 4 checkpoint before Phase 5.
+Stage and inspect (git add . then git status — no .env, no
+lib/generated, no secrets), commit Phase 5, push, manual vercel --prod,
+verify live /api/health db:"connected", run contract test against live
+(APP_URL set to live URL in that terminal only), Inspector live /mcp
+lists 12 tools, then Phase 5 checkpoint before Phase 6.
