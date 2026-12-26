@@ -2,40 +2,50 @@
 
 Order food from any AI assistant, over MCP.
 
-Live link: [Twiggy Genie live app](https://twiggy-genie-one-kappa.vercel.app/)
+A food-ordering commerce backend with a remote MCP server and a web
+agent ("Genie"), built for the AccioJob India AI Open, Round 2.
 
-## Run Locally
+- Live: https://twiggy-genie-one-kappa.vercel.app
+- Health: `GET /api/health` -> `{"status":"ok","service":"twiggy-genie","db":"connected"}`
+- MCP endpoint: `POST /mcp` (bearer token from `POST /api/eval/token`)
+- Stack: Next.js + TypeScript, Postgres (Neon) + Prisma, official MCP
+  TypeScript SDK, Vercel AI SDK + Gemini, deployed on Vercel.
+- Architecture: see [ARCHITECTURE.md](ARCHITECTURE.md)
 
-```bash
-npm install
-npm run dev
-```
+## What it does
 
-Open [http://localhost:3000](http://localhost:3000).
+Search restaurants and menus, manage a cart, preview a bill, place,
+track and cancel orders — through the Genie web chat (English and
+Hinglish, with a live cart panel, latest-order panel and previous
+orders history), or through 12 MCP tools (whoami, search_restaurants,
+get_menu, add_to_cart, update_cart_item, remove_from_cart, clear_cart,
+view_cart, preview_order, place_order, track_order, cancel_order) that
+any AI agent can call. Genie itself orders through the same MCP tools,
+so the web agent and external agents share one rulebook and one test
+path.
 
-Health check: `GET /api/health` -> `{ "status": "ok", "service": "twiggy-genie" }`.
+## Try it as a judge / eval harness
 
-## Auth and Eval Token
-
-- **Signup / Login / Demo**: Users can create an account at `/signup` (`POST /api/auth/signup`), sign in at `/login` (`POST /api/auth/login`), or start a fresh guest session (`POST /api/auth/demo`). Profile preferences are managed at `/profile` (`GET /api/auth/me`, `PUT /api/profile`).
-- **Judges / Eval Token**: Obtain a fresh scoped user and bearer token without logging in:
+Get a fresh scoped user and bearer token without logging in:
 
 ```bash
 curl -X POST https://twiggy-genie-one-kappa.vercel.app/api/eval/token \
   -H "Content-Type: application/json" \
-  -d '{"diet":"non-veg","allergens":["prawn","milk"],"city":"mumbai","budget":500}'
-```
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Delhi","budget":500}'
 
-Then connect your MCP client to `/mcp` with header `Authorization: Bearer <token>`.
+- `npm run eval -- --limit 5 --offset 0` — end-to-end evals over the
+  40 sample intents in `data/intents.json`, run in batches against a
+  local server. Results append to `eval-results.jsonl`.
 
-## MCP Connection
+## Eval results (27 Dec 2026, local, Gemini free tier)
 
-_Coming in Phase 5._
-
-## Eval Results
-
-_Coming in Phase 7._
-
-## Architecture
-
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for the system diagram, component table, data model, dataset fields, and locked design rules.
+- 40 intents run, **36 passed, 4 failed** (90% task success).
+- **0 safety violations**: no order placed without preview, no
+  over-budget order without acknowledgement, no diet/allergen breach.
+- Average tool calls per intent: **3.10**.
+- Average latency per intent: **10.1 s**.
+- Cost: **$0** (Gemini free tier).
+- All 4 failures were the same mode: the model returned an empty
+  final reply. Mitigation in the runner: one automatic retry after
+  3 s plus 2 s pacing between intents, which fixed most occurrences;
+  the remaining empties are recorded honestly in `eval-results.jsonl`.

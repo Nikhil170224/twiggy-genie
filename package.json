@@ -13,7 +13,8 @@
     "smoke:phase3": "tsx scripts/phase3-smoke.ts",
     "smoke:phase4": "tsx scripts/phase4-smoke.ts",
     "test:mcp": "tsx scripts/mcp-contract-test.ts",
-    "smoke:llm": "tsx scripts/llm-smoke.ts"
+    "smoke:llm": "tsx scripts/llm-smoke.ts",
+    "eval": "tsx scripts/eval.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "4.0.149",
