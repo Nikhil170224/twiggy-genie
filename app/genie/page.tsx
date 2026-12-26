@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 
 interface UserProfile {
   id: string;
@@ -67,6 +67,14 @@ interface LastOrder {
   status: string;
   total: number | null;
   eta_minutes: number | null;
+  restaurant?: { id: string; name: string };
+  items?: Array<{
+    dish_id: string;
+    name: string;
+    quantity: number;
+    unit_price: number;
+    line_total: number;
+  }>;
 }
 
 const SUGGESTIONS = [
@@ -98,6 +106,7 @@ export default function GeniePage() {
   const [authChecked, setAuthChecked] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
   const [cart, setCart] = useState<CartSummary | null>(null);
+  const [cartRefreshing, setCartRefreshing] = useState(false);
   const [pendingConfirmation, setPendingConfirmation] =
     useState<PendingConfirmation | null>(null);
   const [pendingAcknowledgement, setPendingAcknowledgement] =
@@ -110,7 +119,7 @@ export default function GeniePage() {
   const [lastUserText, setLastUserText] = useState<string | null>(null);
   const nextId = () => `item-${idCounter.current++}`;
 
-  async function fetchCart() {
+  const fetchCart = useCallback(async () => {
     try {
       const res = await fetch("/api/cart");
       if (!res.ok) return;
@@ -121,9 +130,18 @@ export default function GeniePage() {
     } catch {
       // Ignore transient cart refresh errors.
     }
-  }
+  }, []);
 
-  async function loadSession() {
+  const handleRefreshCart = useCallback(async () => {
+    setCartRefreshing(true);
+    try {
+      await fetchCart();
+    } finally {
+      setCartRefreshing(false);
+    }
+  }, [fetchCart]);
+
+  const loadSession = useCallback(async () => {
     try {
       const res = await fetch("/api/auth/me");
       if (res.status === 401) {
@@ -144,11 +162,11 @@ export default function GeniePage() {
     } finally {
       setAuthChecked(true);
     }
-  }
+  }, [fetchCart]);
 
   useEffect(() => {
     loadSession();
-  }, []);
+  }, [loadSession]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -156,40 +174,94 @@ export default function GeniePage() {
 
   useEffect(() => {
     if (!lastOrder) return;
+    const orderId = lastOrder.order_id;
+    let active = true;
+
+    async function fetchOrderSnapshot() {
+      try {
+        const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`);
+        if (!res.ok || !active) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          order?: {
+            status?: string;
+            total?: number;
+            eta_minutes?: number;
+            restaurant?: { id: string; name: string };
+            items?: Array<{
+              dish_id: string;
+              name: string;
+              quantity: number;
+              unit_price: number;
+              line_total: number;
+            }>;
+          };
+        };
+        const o = data.order;
+        if (!o || !active) return;
+        if (typeof o.status === "string") {
+          setOrderStatus(o.status);
+        }
+        setLastOrder((prev) => {
+          if (!prev || prev.order_id !== orderId) return prev;
+          const nextStatus =
+            typeof o.status === "string" ? o.status : prev.status;
+          const nextTotal =
+            typeof o.total === "number" ? o.total : prev.total;
+          const nextEta =
+            typeof o.eta_minutes === "number"
+              ? o.eta_minutes
+              : prev.eta_minutes;
+          if (
+            prev.restaurant &&
+            prev.items &&
+            prev.status === nextStatus &&
+            prev.total === nextTotal &&
+            prev.eta_minutes === nextEta
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            status: nextStatus,
+            total: nextTotal,
+            eta_minutes: nextEta,
+            restaurant: o.restaurant ?? prev.restaurant,
+            items: Array.isArray(o.items) ? o.items : prev.items,
+          };
+        });
+        if (o.status === "DELIVERED" || o.status === "CANCELLED") {
+          clearInterval(interval);
+        }
+      } catch {
+        // Ignore transient poll errors.
+      }
+    }
+
     const currentStatus = orderStatus ?? lastOrder.status;
+    if (!lastOrder.restaurant || !lastOrder.items) {
+      fetchOrderSnapshot();
+    }
     if (currentStatus === "DELIVERED" || currentStatus === "CANCELLED") {
-      return;
+      return () => {
+        active = false;
+      };
     }
 
     let polls = 0;
     const maxPolls = 72;
-    const interval = setInterval(async () => {
+    const interval = setInterval(() => {
       polls += 1;
       if (polls > maxPolls) {
         clearInterval(interval);
         return;
       }
-      try {
-        const res = await fetch(
-          `/api/orders/${encodeURIComponent(lastOrder.order_id)}`,
-        );
-        if (!res.ok) return;
-        const data = (await res.json().catch(() => ({}))) as {
-          order?: { status?: string };
-        };
-        const nextStatus = data.order?.status;
-        if (typeof nextStatus === "string") {
-          setOrderStatus(nextStatus);
-          if (nextStatus === "DELIVERED" || nextStatus === "CANCELLED") {
-            clearInterval(interval);
-          }
-        }
-      } catch {
-        // Ignore transient poll errors.
-      }
+      fetchOrderSnapshot();
     }, 5000);
 
-    return () => clearInterval(interval);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, [lastOrder, orderStatus]);
 
   async function handleDemoGuest() {
@@ -653,11 +725,11 @@ export default function GeniePage() {
               <h2 className="text-sm font-semibold">Cart</h2>
               <button
                 type="button"
-                onClick={fetchCart}
-                disabled={!profile}
+                onClick={handleRefreshCart}
+                disabled={!profile || cartRefreshing}
                 className="cursor-pointer rounded border border-zinc-300 px-2 py-1 text-xs font-medium hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
               >
-                Refresh
+                {cartRefreshing ? "Refreshing..." : "Refresh"}
               </button>
             </div>
 
@@ -722,7 +794,19 @@ export default function GeniePage() {
               <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-400">
                 ID: {lastOrder.order_id.slice(0, 12)}
               </p>
-              <p className="mt-1 font-medium">
+              {lastOrder.restaurant && (
+                <p className="mt-1 font-medium">{lastOrder.restaurant.name}</p>
+              )}
+              {lastOrder.items && lastOrder.items.length > 0 && (
+                <ul className="mt-2 space-y-1 border-b border-zinc-200 pb-2 text-xs dark:border-zinc-800">
+                  {lastOrder.items.map((item) => (
+                    <li key={item.dish_id}>
+                      {item.name} × {item.quantity}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="mt-2 font-medium">
                 Status: {orderStatus ?? lastOrder.status}
               </p>
               {lastOrder.total !== null && (

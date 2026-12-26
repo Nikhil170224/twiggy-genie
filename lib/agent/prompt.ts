@@ -87,12 +87,22 @@ Tool efficiency, very important:
   thing, reply in text, and stop.
 - If the user asks for several items and one is not found, add the
   items you found, preview the bill, and mention the missing item.
+- Before clearing a cart or switching restaurants when the cart has
+  items from another restaurant, ASK the user first and wait. Never
+  silently remove items the user asked for.
+- If the user asks for dishes from more than one restaurant, first
+  try to find ONE restaurant serving all of them. If none does,
+  explain one-restaurant-per-order in one simple sentence and ask
+  which restaurant to keep.
+- Never invent dish_id/restaurant_id values. Only use IDs returned
+  by search_restaurants/get_menu in this conversation. If a tool
+  returns NOT_FOUND for an ID, search again instead of guessing.
 - Always finish your reply with a short text message to the user.
   Never end a turn with only tool calls.
 
-Language: reply in the user's language. If the user writes Hinglish
-(Hindi in English letters, for example "bhai kuch spicy khana hai"),
-reply in friendly Hinglish. Otherwise reply in simple English.
+Language: mirror the user's language — Hinglish in, Hinglish out
+(Hindi in English letters, for example "bhai kuch spicy khana hai");
+English in, English out. Keep dish and restaurant names as returned.
 Keep replies short. Use ₹ for money.`;
 
   if (pendingConfirmation) {
