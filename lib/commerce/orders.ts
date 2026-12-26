@@ -686,3 +686,19 @@ export async function cancelOrder(
 
   return formatOrder(updated, "CANCELLED");
 }
+
+export async function listOrders(
+  user: CommerceOrderUser,
+  limit = 20,
+): Promise<OrderSummary[]> {
+  const safeLimit = Math.min(20, Math.max(1, Math.trunc(limit)));
+  const orders = await db.order.findMany({
+    where: { userId: user.id },
+    orderBy: { placedAt: "desc" },
+    take: safeLimit,
+    include: { items: true },
+  });
+
+  const now = new Date();
+  return orders.map((order) => formatOrder(order, simulatedStatus(order, now)));
+}

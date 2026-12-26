@@ -77,6 +77,33 @@ interface LastOrder {
   }>;
 }
 
+interface OrderHistoryItem {
+  order_id: string;
+  status: string;
+  restaurant: { id: string; name: string };
+  items: Array<{
+    dish_id: string;
+    name: string;
+    quantity: number;
+    unit_price: number;
+    line_total: number;
+  }>;
+  total: number;
+  eta_minutes: number;
+  placed_at: string;
+}
+
+function formatShortDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 const SUGGESTIONS = [
   "Something spicy and veg under ₹300",
   "Bhai kuch tasty khana hai, budget 400 ke andar",
@@ -113,6 +140,8 @@ export default function GeniePage() {
     useState<PendingAcknowledgement | null>(null);
   const [lastOrder, setLastOrder] = useState<LastOrder | null>(null);
   const [orderStatus, setOrderStatus] = useState<string | null>(null);
+  const [orderHistory, setOrderHistory] = useState<OrderHistoryItem[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(true);
 
   const idCounter = useRef(1);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -129,6 +158,21 @@ export default function GeniePage() {
       if (data.cart) setCart(data.cart);
     } catch {
       // Ignore transient cart refresh errors.
+    }
+  }, []);
+
+  const fetchOrders = useCallback(async () => {
+    try {
+      const res = await fetch("/api/orders");
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => ({}))) as {
+        orders?: OrderHistoryItem[];
+      };
+      if (Array.isArray(data.orders)) {
+        setOrderHistory(data.orders);
+      }
+    } catch {
+      // Ignore transient order history fetch errors.
     }
   }, []);
 
@@ -157,12 +201,12 @@ export default function GeniePage() {
       };
       if (data.user) {
         setProfile(data.user);
-        await fetchCart();
+        await Promise.all([fetchCart(), fetchOrders()]);
       }
     } finally {
       setAuthChecked(true);
     }
-  }, [fetchCart]);
+  }, [fetchCart, fetchOrders]);
 
   useEffect(() => {
     loadSession();
@@ -424,6 +468,9 @@ export default function GeniePage() {
                 { id: nextId(), kind: "tool", tool, summary, pending: false, ok },
               ];
             });
+            if (tool === "cancel_order" && ok) {
+              fetchOrders();
+            }
             break;
           }
           case "confirmation": {
@@ -462,6 +509,7 @@ export default function GeniePage() {
               setOrderStatus(status);
               setPendingConfirmation(null);
               setPendingAcknowledgement(null);
+              fetchOrders();
             }
             break;
           }
@@ -819,6 +867,51 @@ export default function GeniePage() {
               )}
             </div>
           )}
+
+          <div className="rounded-lg border border-zinc-200 bg-white p-4 text-sm dark:border-zinc-800 dark:bg-zinc-900">
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((open) => !open)}
+              aria-expanded={historyOpen}
+              className="flex w-full cursor-pointer items-center justify-between text-left font-semibold"
+            >
+              <span>Previous Orders ({orderHistory.length})</span>
+              <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                {historyOpen ? "−" : "+"}
+              </span>
+            </button>
+            {historyOpen &&
+              (orderHistory.length === 0 ? (
+                <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  No previous orders yet.
+                </p>
+              ) : (
+                <ul className="mt-3 space-y-3">
+                  {orderHistory.map((order) => (
+                    <li
+                      key={order.order_id}
+                      className="border-b border-zinc-200 pb-2 last:border-b-0 last:pb-0 dark:border-zinc-800"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium">
+                          {order.restaurant.name}
+                        </span>
+                        <span className="text-xs font-medium">{order.status}</span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">
+                        {order.items
+                          .map((i) => `${i.name} × ${i.quantity}`)
+                          .join(", ")}
+                      </p>
+                      <div className="mt-1 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                        <span>₹{order.total}</span>
+                        <span>{formatShortDateTime(order.placed_at)}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ))}
+          </div>
         </aside>
       </main>
     </div>
