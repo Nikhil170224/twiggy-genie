@@ -104,6 +104,25 @@ npm run dev
   40 sample intents in `data/intents.json`, run in batches against a
   local server. Results append to `eval-results.jsonl`.
 
+## Test login
+
+No login needed to try: open the live link, go to Genie chat,
+click "Continue as demo guest" (Delhi, veg, no peanut, budget Rs 500).
+Or sign up with any email and set your own
+profile, then use the "Chat with Genie" button on the profile
+page. For MCP testing, use the eval token flow above; no account
+needed.
+
+## AI usage log
+
+Built with AI coding assistants under my direction, phase by
+phase, with me testing and committing each phase: planning and
+prompt packs, code generation for each phase, QA fixes from my
+own testing (retry bug, order-history popup, voice ordering).
+Runtime AI: Gemini (Genie agent), Groq Whisper (voice
+transcription). All design decisions, safety rules and final
+verification were mine.
+
 ## Eval results (27 Dec 2026, local, Gemini free tier)
 
 - 40 intents run, **36 passed, 4 failed** (90% task success).

@@ -94,3 +94,13 @@ Relational schema in Postgres via Prisma:
   - `>5m`: `DELIVERED`
 - **Identity & auth**: backend resolves user **only** from the bearer JWT token, never from a user id in tool input.
 - **Contract**: `POST /api/eval/token {diet, allergens, city, budget}` -> `{token}`; MCP endpoint at exactly `/mcp`; dataset IDs unchanged (`R001`–`R120`, `D0001`–`D3000`).
+
+## Trade-offs
+
+- One restaurant per order (deliberate v1 constraint, like real delivery apps): one delivery fee, one ETA, one lifecycle; multi-restaurant split checkout is future work.
+- Confirmation id in code, not prompt: preview issues a single-use id tied to the exact cart hash; the model cannot place an order the user did not see.
+- Guardrails in the commerce core, not the prompt: every client (Genie, judges, external AI) gets identical safety.
+- Stateless MCP with per-user bearer tokens: any MCP client can connect; no session state to leak between users.
+- Order status via simulator from placed_at: deterministic lifecycle without background workers on free tier.
+- Polling instead of WebSocket push for live status: simpler and reliable on serverless free tier.
+- Free-tier stack end to end (Vercel, Neon, Gemini, Groq): Rs 0 running cost, at the price of rate limits.
