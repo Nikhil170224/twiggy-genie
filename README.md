@@ -11,6 +11,10 @@ agent ("Genie"), built for the AccioJob India AI Open, Round 2.
 - Stack: Next.js + TypeScript, Postgres (Neon) + Prisma, official MCP
   TypeScript SDK, Vercel AI SDK + Gemini, deployed on Vercel.
 - Architecture: see [ARCHITECTURE.md](ARCHITECTURE.md)
+![Genie app screenshot](docs/Screenshot%202026-12-27%20195949.png)
+![Genie app screenshot](docs/Screenshot%202026-12-27%20200308.png)
+![Genie app screenshot](docs/Screenshot%202026-12-27%20200435.png)
+![Genie app screenshot](docs/Screenshot%202026-12-27%20200534.png)
 
 ## What it does
 
@@ -24,6 +28,38 @@ any AI agent can call. Genie itself orders through the same MCP tools,
 so the web agent and external agents share one rulebook and one test
 path.
 - Voice ordering (bonus): tap the mic and speak in Hinglish or English — Groq Whisper transcribes, Genie orders; optional voice replies in an Indian voice. Hinglish chat supported throughout.
+
+## Features implemented
+
+Mandatory:
+- M1 Auth and profile: email/password signup and login, profile
+  with address, diet, allergens, default budget; demo guest for
+  instant try; every cart and order belongs to one user.
+- M2 Commerce: restaurant search with cuisine/veg/price/rating/ETA
+  filters, ETA from prep time plus distance, order lifecycle
+  PLACED to DELIVERED via simulator, closed restaurants cannot
+  take orders.
+- M3 MCP server: remote Streamable HTTP at /mcp, per-user bearer
+  auth, typed input and output schemas, 12 tools, place_order
+  only with a valid confirmation id from preview_order.
+- M4 Genie agent: natural-language ordering through the same MCP
+  tools, multi-turn edits, one clarifying question when ambiguous,
+  cart preview and explicit yes before placing.
+- M5 Guardrails in code: allergen and diet hard blocks, budget
+  acknowledgement gate, prompt-injection defence.
+- M6 Evals: all 40 sample intents run end to end, results below.
+
+Good to have:
+- G1 Streaming replies with a readable tool-call trace.
+- G2 Order history panel with previous orders and direct
+  track/cancel popup.
+- G3 Live order status updates in the UI via polling.
+
+Bonus:
+- Voice ordering: speak in Hinglish or English, Groq Whisper
+  transcribes, silence auto-stop, optional Indian-voice replies.
+- Hinglish chat throughout, including Devanagari input answered
+  in Hinglish.
 
 ## Try it as a judge / eval harness
 
@@ -64,8 +100,6 @@ npm run dev
 - `npm run test:mcp` — MCP contract, 16 checks.
 - `npm run smoke:phase3`
 - `npm run smoke:phase4`
-- `npm run eval -- --limit 5 --offset 0`
-
 - `npm run eval -- --limit 5 --offset 0` — end-to-end evals over the
   40 sample intents in `data/intents.json`, run in batches against a
   local server. Results append to `eval-results.jsonl`.
