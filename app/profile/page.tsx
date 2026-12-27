@@ -159,6 +159,12 @@ export default function ProfilePage() {
           {user.is_eval_user ? " (eval user)" : ""}
         </p>
       )}
+      <Link
+        href="/genie"
+        className="mt-4 rounded bg-zinc-900 px-4 py-2 text-center text-sm font-medium text-white dark:bg-zinc-100 dark:text-zinc-900"
+      >
+        Chat with Genie
+      </Link>
 
       <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4">
         <label className="flex flex-col gap-1 text-sm">
@@ -254,6 +260,9 @@ export default function ProfilePage() {
           {saving ? "Saving..." : "Save profile"}
         </button>
       </form>
+      <Link href="/genie" className="mt-4 text-center text-sm underline">
+        Saved? Start ordering with Genie
+      </Link>
     </main>
   );
 }

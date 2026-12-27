@@ -23,6 +23,7 @@ view_cart, preview_order, place_order, track_order, cancel_order) that
 any AI agent can call. Genie itself orders through the same MCP tools,
 so the web agent and external agents share one rulebook and one test
 path.
+- Voice ordering (bonus): tap the mic and speak in Hinglish or English — Groq Whisper transcribes, Genie orders; optional voice replies in an Indian voice. Hinglish chat supported throughout.
 
 ## Try it as a judge / eval harness
 

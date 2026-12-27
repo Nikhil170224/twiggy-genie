@@ -1,7 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 interface UserProfile {
   id: string;
@@ -110,6 +117,23 @@ const SUGGESTIONS = [
   "Order something nice",
 ];
 
+const subscribeToSpeechSupport = () => () => {};
+
+function getMediaRecorderSupportSnapshot(): boolean {
+  return (
+    typeof window.MediaRecorder !== "undefined" &&
+    Boolean(navigator.mediaDevices?.getUserMedia)
+  );
+}
+
+function getVoiceOutputSupportSnapshot(): boolean {
+  return "speechSynthesis" in window;
+}
+
+function getServerSnapshot(): false {
+  return false;
+}
+
 function formatProfileLine(p: UserProfile): string {
   const parts: string[] = [p.city, p.diet];
   if (p.allergens.length > 0) {
@@ -146,9 +170,34 @@ export default function GeniePage() {
     null,
   );
   const [cancellingOrder, setCancellingOrder] = useState(false);
+  const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+
+  const mediaRecorderSupported = useSyncExternalStore(
+    subscribeToSpeechSupport,
+    getMediaRecorderSupportSnapshot,
+    getServerSnapshot,
+  );
+  const voiceOutputSupported = useSyncExternalStore(
+    subscribeToSpeechSupport,
+    getVoiceOutputSupportSnapshot,
+    getServerSnapshot,
+  );
 
   const idCounter = useRef(1);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const autoStopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noSpeechTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const volumeIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const speechDetectedRef = useRef(false);
+  const silenceStartedRef = useRef<number | null>(null);
+  const stopGuardRef = useRef(false);
+  const stopModeRef = useRef<"transcribe" | "cancel">("transcribe");
   const [lastUserText, setLastUserText] = useState<string | null>(null);
   const nextId = () => `item-${idCounter.current++}`;
 
@@ -215,6 +264,35 @@ export default function GeniePage() {
   useEffect(() => {
     loadSession();
   }, [loadSession]);
+
+  useEffect(() => {
+    return () => {
+      stopModeRef.current = "cancel";
+      stopGuardRef.current = true;
+      if (autoStopTimeoutRef.current) {
+        clearTimeout(autoStopTimeoutRef.current);
+        autoStopTimeoutRef.current = null;
+      }
+      if (noSpeechTimeoutRef.current) {
+        clearTimeout(noSpeechTimeoutRef.current);
+        noSpeechTimeoutRef.current = null;
+      }
+      if (volumeIntervalRef.current) {
+        clearInterval(volumeIntervalRef.current);
+        volumeIntervalRef.current = null;
+      }
+      if (audioContextRef.current?.state !== "closed") {
+        void audioContextRef.current?.close();
+      }
+      audioContextRef.current = null;
+      if (mediaRecorderRef.current?.state !== "inactive") {
+        mediaRecorderRef.current?.stop();
+      }
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+      mediaRecorderRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -407,6 +485,197 @@ export default function GeniePage() {
     }
   }
 
+  function handleMicClick() {
+    if (listening) {
+      stopRecordingAndTranscribe();
+      return;
+    }
+    if (busy || !profile || transcribing) return;
+
+    void startRecording();
+  }
+
+  async function startRecording() {
+    setError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      recordingChunksRef.current = [];
+      stopGuardRef.current = false;
+      stopModeRef.current = "transcribe";
+      speechDetectedRef.current = false;
+      silenceStartedRef.current = null;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          recordingChunksRef.current.push(event.data);
+        }
+      };
+      recorder.onstop = () => {
+        if (stopModeRef.current === "transcribe") {
+          void transcribeRecording();
+        } else {
+          resetRecordingState();
+        }
+      };
+
+      recorder.start();
+      setListening(true);
+      const audioContext = new AudioContext();
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = 2048;
+      const source = audioContext.createMediaStreamSource(stream);
+      source.connect(analyser);
+      audioContextRef.current = audioContext;
+
+      const samples = new Uint8Array(analyser.fftSize);
+      volumeIntervalRef.current = setInterval(() => {
+        analyser.getByteTimeDomainData(samples);
+        let sumSquares = 0;
+        for (let i = 0; i < samples.length; i += 1) {
+          const centered = (samples[i] - 128) / 128;
+          sumSquares += centered * centered;
+        }
+        const rms = Math.sqrt(sumSquares / samples.length);
+
+        if (rms > 0.02) {
+          speechDetectedRef.current = true;
+          silenceStartedRef.current = null;
+        } else if (speechDetectedRef.current) {
+          if (silenceStartedRef.current === null) {
+            silenceStartedRef.current = Date.now();
+          } else if (Date.now() - silenceStartedRef.current >= 3000) {
+            stopRecordingAndTranscribe();
+          }
+        }
+      }, 200);
+
+      noSpeechTimeoutRef.current = setTimeout(() => {
+        if (!speechDetectedRef.current) {
+          cancelRecording();
+        }
+      }, 10000);
+
+      autoStopTimeoutRef.current = setTimeout(() => {
+        stopRecordingAndTranscribe();
+      }, 30000);
+    } catch (error) {
+      if (
+        error instanceof DOMException &&
+        (error.name === "NotAllowedError" ||
+          error.name === "SecurityError")
+      ) {
+        setError("Microphone permission denied. You can type instead.");
+      } else {
+        setError("Voice failed. Please type instead.");
+      }
+    }
+  }
+
+  function cleanupRecordingResources() {
+    if (autoStopTimeoutRef.current) {
+      clearTimeout(autoStopTimeoutRef.current);
+      autoStopTimeoutRef.current = null;
+    }
+    if (noSpeechTimeoutRef.current) {
+      clearTimeout(noSpeechTimeoutRef.current);
+      noSpeechTimeoutRef.current = null;
+    }
+    if (volumeIntervalRef.current) {
+      clearInterval(volumeIntervalRef.current);
+      volumeIntervalRef.current = null;
+    }
+    if (audioContextRef.current?.state !== "closed") {
+      void audioContextRef.current?.close();
+    }
+    audioContextRef.current = null;
+  }
+
+  function resetRecordingState() {
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+    mediaRecorderRef.current = null;
+    recordingChunksRef.current = [];
+    speechDetectedRef.current = false;
+    silenceStartedRef.current = null;
+    stopGuardRef.current = false;
+    setListening(false);
+    setTranscribing(false);
+  }
+
+  function cancelRecording() {
+    if (stopGuardRef.current) return;
+    stopGuardRef.current = true;
+    stopModeRef.current = "cancel";
+    cleanupRecordingResources();
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.stop();
+    }
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    setListening(false);
+    setTranscribing(false);
+  }
+
+  function stopRecordingAndTranscribe() {
+    if (stopGuardRef.current) return;
+    if (autoStopTimeoutRef.current) {
+      clearTimeout(autoStopTimeoutRef.current);
+      autoStopTimeoutRef.current = null;
+    }
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === "inactive") return;
+
+    stopGuardRef.current = true;
+    stopModeRef.current = "transcribe";
+    cleanupRecordingResources();
+    setListening(false);
+    setTranscribing(true);
+    recorder.stop();
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+  }
+
+  async function transcribeRecording() {
+    try {
+      const recorder = mediaRecorderRef.current;
+      const mimeType = recorder?.mimeType || "audio/webm";
+      const blob = new Blob(recordingChunksRef.current, { type: mimeType });
+      const form = new FormData();
+      form.append("audio", blob);
+
+      const res = await fetch("/api/transcribe", {
+        method: "POST",
+        body: form,
+      });
+      if (!res.ok) {
+        setError("Voice failed. Please type instead.");
+        return;
+      }
+      const data = (await res.json()) as { text?: string };
+      const text = (data.text ?? "").trim().slice(0, 2000);
+      if (text) {
+        sendTurn(text, false);
+      } else {
+        setError("Could not hear that. Please try again or type.");
+      }
+    } catch {
+      setError("Voice failed. Please type instead.");
+    } finally {
+      cleanupRecordingResources();
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+      mediaRecorderRef.current = null;
+      recordingChunksRef.current = [];
+      speechDetectedRef.current = false;
+      silenceStartedRef.current = null;
+      stopGuardRef.current = false;
+      setListening(false);
+      setTranscribing(false);
+    }
+  }
+
   async function sendTurn(text: string, isRetry: boolean) {
     const trimmed = text.trim();
     if (!trimmed || busy || !profile) return;
@@ -465,6 +734,48 @@ export default function GeniePage() {
           ...prev,
           { role: "assistant", content: assistantText },
         ]);
+        if (voiceRepliesEnabled && voiceOutputSupported) {
+          window.speechSynthesis.cancel();
+          const spokenText = assistantText
+            .replace(/[*#`]/g, "")
+            .replace(/₹/g, "rupees");
+          const utterance = new SpeechSynthesisUtterance(spokenText);
+          const speakWithVoices = (voices: SpeechSynthesisVoice[]) => {
+            const hindiVoice = voices.find((voice) =>
+              voice.lang.toLowerCase().startsWith("hi"),
+            );
+            const exactIndianEnglishVoice = voices.find(
+              (voice) => voice.lang === "en-IN",
+            );
+            const indianEnglishVoice = voices.find((voice) =>
+              voice.lang.toLowerCase().startsWith("en-in"),
+            );
+            const selectedVoice =
+              hindiVoice ??
+              exactIndianEnglishVoice ??
+              indianEnglishVoice ??
+              voices.find((voice) => voice.default);
+            if (selectedVoice) {
+              utterance.voice = selectedVoice;
+              utterance.lang = selectedVoice.lang;
+            } else {
+              utterance.lang = "en-IN";
+            }
+            utterance.rate = 0.95;
+            window.speechSynthesis.speak(utterance);
+          };
+
+          const voices = window.speechSynthesis.getVoices();
+          if (voices.length === 0) {
+            window.speechSynthesis.addEventListener(
+              "voiceschanged",
+              () => speakWithVoices(window.speechSynthesis.getVoices()),
+              { once: true },
+            );
+          } else {
+            speakWithVoices(voices);
+          }
+        }
       } else if (!sawError) {
         setError("Genie did not reply. Please try again.");
       }
@@ -839,6 +1150,15 @@ export default function GeniePage() {
                   {s}
                 </button>
               ))}
+              {voiceOutputSupported && (
+                <button
+                  type="button"
+                  onClick={() => setVoiceRepliesEnabled((enabled) => !enabled)}
+                  className="rounded-full border border-zinc-300 px-3 py-1 text-xs text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                >
+                  🔊 Voice replies: {voiceRepliesEnabled ? "On" : "Off"}
+                </button>
+              )}
             </div>
 
             <div className="flex gap-2">
@@ -855,6 +1175,21 @@ export default function GeniePage() {
                 }
                 className="flex-1 resize-none rounded border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-50"
               />
+              {mediaRecorderSupported && (
+                <button
+                  type="button"
+                  disabled={busy || !profile || transcribing}
+                  onClick={handleMicClick}
+                  aria-label="Voice ordering"
+                  className="self-end rounded border border-zinc-300 px-3 py-2 text-sm font-medium disabled:opacity-50 dark:border-zinc-700"
+                >
+                  {transcribing
+                    ? "Transcribing..."
+                    : listening
+                      ? "Listening... tap to send"
+                      : "🎤"}
+                </button>
+              )}
               <button
                 type="button"
                 disabled={busy || !profile || !input.trim()}
