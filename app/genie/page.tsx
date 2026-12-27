@@ -142,6 +142,10 @@ export default function GeniePage() {
   const [orderStatus, setOrderStatus] = useState<string | null>(null);
   const [orderHistory, setOrderHistory] = useState<OrderHistoryItem[]>([]);
   const [historyOpen, setHistoryOpen] = useState(true);
+  const [selectedOrder, setSelectedOrder] = useState<OrderHistoryItem | null>(
+    null,
+  );
+  const [cancellingOrder, setCancellingOrder] = useState(false);
 
   const idCounter = useRef(1);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -308,6 +312,80 @@ export default function GeniePage() {
     };
   }, [lastOrder, orderStatus]);
 
+  useEffect(() => {
+    if (!selectedOrder) return;
+    if (
+      selectedOrder.status === "DELIVERED" ||
+      selectedOrder.status === "CANCELLED"
+    ) {
+      return;
+    }
+
+    const orderId = selectedOrder.order_id;
+    let active = true;
+
+    async function pollSelectedOrder() {
+      try {
+        const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`);
+        if (!res.ok || !active) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          order?: { status?: string };
+        };
+        const nextStatus = data.order?.status;
+        if (typeof nextStatus !== "string" || !active) return;
+        setSelectedOrder((prev) => {
+          if (!prev || prev.order_id !== orderId || prev.status === nextStatus) {
+            return prev;
+          }
+          return { ...prev, status: nextStatus };
+        });
+        if (nextStatus === "DELIVERED" || nextStatus === "CANCELLED") {
+          clearInterval(interval);
+        }
+      } catch {
+        // Ignore transient poll errors.
+      }
+    }
+
+    const interval = setInterval(pollSelectedOrder, 5000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [selectedOrder]);
+
+  async function handleCancelSelectedOrder(orderId: string) {
+    setCancellingOrder(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/orders/${encodeURIComponent(orderId)}/cancel`,
+        { method: "POST" },
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        order?: { status?: string };
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setError(data?.error?.message ?? "Could not cancel order.");
+        return;
+      }
+      const nextStatus = data.order?.status;
+      if (typeof nextStatus === "string") {
+        setSelectedOrder((prev) =>
+          prev && prev.order_id === orderId
+            ? { ...prev, status: nextStatus }
+            : prev,
+        );
+      }
+      fetchOrders();
+    } catch {
+      setError("Network error while cancelling order.");
+    } finally {
+      setCancellingOrder(false);
+    }
+  }
+
   async function handleDemoGuest() {
     setDemoLoading(true);
     setError(null);
@@ -337,9 +415,21 @@ export default function GeniePage() {
     setBusy(true);
     setLastUserText(trimmed);
 
-    const historyToSend: ChatMessage[] = isRetry
-      ? messages
-      : [...messages, { role: "user", content: trimmed }];
+    const historyToSend: ChatMessage[] = (() => {
+      const base = isRetry
+        ? [...messages]
+        : [...messages, { role: "user" as const, content: trimmed }];
+      if (isRetry) {
+        while (base.length > 0 && base[base.length - 1].role === "assistant") {
+          base.pop();
+        }
+      }
+      const recent = base.slice(-24);
+      while (recent.length > 0 && recent[0].role === "assistant") {
+        recent.shift();
+      }
+      return recent;
+    })();
 
     if (!isRetry) {
       setMessages(historyToSend);
@@ -370,7 +460,7 @@ export default function GeniePage() {
       finished = true;
       setBusy(false);
 
-      if (assistantText.trim().length > 0) {
+      if (assistantText.trim().length > 0 && !sawError) {
         setMessages((prev) => [
           ...prev,
           { role: "assistant", content: assistantText },
@@ -890,7 +980,8 @@ export default function GeniePage() {
                   {orderHistory.map((order) => (
                     <li
                       key={order.order_id}
-                      className="border-b border-zinc-200 pb-2 last:border-b-0 last:pb-0 dark:border-zinc-800"
+                      onClick={() => setSelectedOrder(order)}
+                      className="cursor-pointer rounded border-b border-zinc-200 px-1 pb-2 pt-1 last:border-b-0 last:pb-1 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/60"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium">
@@ -914,6 +1005,82 @@ export default function GeniePage() {
           </div>
         </aside>
       </main>
+
+      {selectedOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setSelectedOrder(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-lg border border-zinc-200 bg-white p-5 text-sm shadow-lg dark:border-zinc-800 dark:bg-zinc-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold">
+                  {selectedOrder.restaurant.name}
+                </h2>
+                <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                  Order ID: {selectedOrder.order_id}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close order details"
+                onClick={() => setSelectedOrder(null)}
+                className="cursor-pointer rounded border border-zinc-300 px-2 py-0.5 text-xs font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              >
+                X
+              </button>
+            </div>
+
+            <div className="mt-3 flex items-center justify-between text-xs">
+              <span className="font-medium">
+                Status: {selectedOrder.status}
+              </span>
+              <span className="text-zinc-500 dark:text-zinc-400">
+                {formatShortDateTime(selectedOrder.placed_at)}
+              </span>
+            </div>
+
+            <ul className="mt-3 space-y-1 border-y border-zinc-200 py-3 text-xs dark:border-zinc-800">
+              {selectedOrder.items.map((item) => (
+                <li
+                  key={item.dish_id}
+                  className="flex items-center justify-between gap-2"
+                >
+                  <span>
+                    {item.name} × {item.quantity}
+                  </span>
+                  <span>₹{item.line_total}</span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-3 space-y-1 text-xs">
+              <div className="flex justify-between text-sm font-semibold">
+                <span>Total</span>
+                <span>₹{selectedOrder.total}</span>
+              </div>
+              <p className="text-zinc-600 dark:text-zinc-400">
+                ETA: {selectedOrder.eta_minutes} min
+              </p>
+            </div>
+
+            {(selectedOrder.status === "PLACED" ||
+              selectedOrder.status === "ACCEPTED") && (
+              <button
+                type="button"
+                disabled={cancellingOrder}
+                onClick={() => handleCancelSelectedOrder(selectedOrder.order_id)}
+                className="mt-4 w-full cursor-pointer rounded border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900 dark:bg-red-950 dark:text-red-300 dark:hover:bg-red-900/60"
+              >
+                {cancellingOrder ? "Cancelling..." : "Cancel order"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

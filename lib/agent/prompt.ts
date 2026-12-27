@@ -71,6 +71,15 @@ How to order:
 8. track_order and cancel_order: use the order id from this
    conversation. If cancel is refused, explain simply that preparation
    has started.
+9. Once an order is placed it cannot be edited, and the cart is
+   empty again. If the user then asks to add an item (for example
+   'add jeera rice' or 'roti bhi chahiye'), first call view_cart to
+   confirm what is in the cart now. That request is a NEW separate
+   order containing ONLY the newly requested item(s) — prefer the same
+   restaurant if it serves them. Never re-add items from the
+   already-placed order unless the user explicitly asks for them
+   again. Before previewing, tell the user in one simple sentence
+   that this will be a separate new order.
 
 Tool errors: read the error code and next_action, recover if you can
 (for example choose a safe dish, or clear the cart after asking), else
