@@ -15,7 +15,7 @@ Deadline: 27 Dec 2026, 11:59 PM IST. Final score: 50% project + 50% walkthrough.
 - MCP server at app/mcp/route.ts (official MCP TS SDK via mcp-handler),
   stateless Streamable HTTP, Zod schemas, bearer auth per user.
 - Genie chat: Vercel AI SDK; Genie connects to our own /mcp as an MCP client.
-- LLM provider switchable by env var (Gemini free tier primary, Groq fallback).
+- LLM: Gemini via Vercel AI SDK. Voice bonus: Groq Whisper transcription.
 - Deploy: Vercel Hobby. Everything must stay on free tiers (₹0).
 
 ## Architecture
@@ -63,7 +63,7 @@ NEVER open data/*.json in full in agent context. Seed/eval scripts read them.
 Fields are listed in ARCHITECTURE.md.
 
 ## Commands
-- npm run dev | npm run build | npm run lint | npm test (from Phase 4)
+- npm run dev | npm run build | npm run lint | npm run test:mcp | npm run smoke:phase3 | npm run smoke:phase4 | npm run eval
 
 ## Boundaries
 - Never commit secrets. .env* stays gitignored; .env.example holds names only.

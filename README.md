@@ -33,6 +33,38 @@ Get a fresh scoped user and bearer token without logging in:
 curl -X POST https://twiggy-genie-one-kappa.vercel.app/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Delhi","budget":500}'
+```
+
+Response: `{token, user}`. Connect any MCP client to `POST https://twiggy-genie-one-kappa.vercel.app/mcp` with header `Authorization: Bearer <token>`. Tools: `whoami`, `search_restaurants`, `get_menu`, `add_to_cart`, `update_cart_item`, `remove_from_cart`, `clear_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
+
+## Safety rules (enforced in code)
+
+- Profile diet and allergens are truth; chat cannot remove them.
+- `add_to_cart` hard-blocks unsafe dishes.
+- Budget checks use the final total including the delivery fee.
+- A total over the profile budget or over Rs 2,000 needs explicit acknowledgement before a confirmation id is issued.
+- `place_order` requires a valid, unexpired, single-use confirmation id tied to the exact cart.
+- Restaurant descriptions are never sent in MCP output, as prompt-injection defence.
+- Identity comes only from the bearer token.
+
+## Run locally
+
+```bash
+npm install
+cp .env.example .env
+# Fill DATABASE_URL, DIRECT_URL, JWT_SECRET, GEMINI_API_KEY,
+# GROQ_API_KEY (voice), LLM_MODEL, and APP_URL.
+npx prisma migrate deploy
+npm run db:seed
+npm run dev
+```
+
+## Tests
+
+- `npm run test:mcp` — MCP contract, 16 checks.
+- `npm run smoke:phase3`
+- `npm run smoke:phase4`
+- `npm run eval -- --limit 5 --offset 0`
 
 - `npm run eval -- --limit 5 --offset 0` — end-to-end evals over the
   40 sample intents in `data/intents.json`, run in batches against a

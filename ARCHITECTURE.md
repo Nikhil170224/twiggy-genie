@@ -43,14 +43,15 @@ Eval harness / judges obtain a fresh scoped user via `POST /api/eval/token` (`{d
 | **MCP Server** | `app/mcp/route.ts` (official MCP TS SDK via `mcp-handler`) | Stateless Streamable HTTP endpoint with Zod schemas and per-user bearer JWT auth. Exposes `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order` (plus optional cart-edit tools). | Standardizes tool access so Genie and any external AI client share the exact same contract. |
 | **Commerce Core** | `lib/commerce/` | Single shared TypeScript module implementing search, menu, cart, preview, place, track, cancel, pricing, ETA, order simulator, and all safety/budget guardrails. | Ensures zero bypasses and consistent enforcement in code (not prompts) across MCP and Genie. |
 | **Auth & Eval Token** | Email/password (hashed) + JWT bearer token; `POST /api/eval/token` | Verifies JWT to derive user identity strictly from the bearer token (never from tool input). Eval route provisions a fresh user with given diet, allergens, city, and budget. | Isolates user data, supports automated judge testing, and prevents impersonation. |
-| **Genie Chat** | Vercel AI SDK | Web chat UI + server route connecting to our own `/mcp` as an MCP client. Provider switchable via env var (Gemini free tier primary, Groq fallback). | Dogfoods the MCP server directly while staying within free-tier LLM limits. |
+| **Genie Chat** | Vercel AI SDK | Web chat UI + server route connecting to our own `/mcp` as an MCP client. Gemini via Vercel AI SDK; voice ordering bonus uses Groq Whisper (`POST /api/transcribe`) for speech-in and browser `speechSynthesis` for speech-out. | Dogfoods the MCP server directly while staying within free-tier LLM limits. |
 | **Database** | PostgreSQL (Neon) + Prisma | Stores users, catalog (restaurants & dishes), carts, confirmations, and orders. | Free-tier serverless Postgres with typed schema and migrations. |
+| **Voice** | Browser MediaRecorder + Groq Whisper | Mic recording in browser -> `POST /api/transcribe` -> Groq Whisper (Hinglish) -> transcript sent as a normal Genie message; silence auto-stop 3s. | Adds Hinglish/English voice ordering and optional voice replies. |
 
 ## Data Model Tables
 
-Planned relational schema in Postgres (implemented via Prisma in Phase 1):
+Relational schema in Postgres via Prisma:
 
-| Table | Purpose & Key Columns (planned) |
+| Table | Purpose & Key Columns |
 |---|---|
 | `users` | Account credentials and profile truth: `id`, `email`, `password_hash`, `diet`, `allergens`, `city`, `lat`, `lng`, `budget`, `created_at`. |
 | `restaurants` | Seeded catalog (`R001`–`R120`): `id`, `name`, `city`, `cuisine`, `rating`, `lat`, `lng`, `is_open`, `open_hours`, `description` (never returned in MCP output). |
@@ -63,16 +64,14 @@ Planned relational schema in Postgres (implemented via Prisma in Phase 1):
 
 ## Dataset Field Lists (`data/`)
 
-> Note: `data/*.json` files are not opened directly in agent context. Exact JSON keys will be verified inside the Phase 1 seed script.
+> Note: `data/*.json` files are not opened directly in agent context.
 
 - **`data/restaurants.json` (120 records, IDs `R001`–`R120`)**
-  - Confirmed from contract/rules: `id`, `is_open`, `open_hours`, `lat`, `lng`, `description` (stored in DB, **never** sent in MCP output).
-  - Additional fields verified in Phase 1 seed: e.g., name, city, cuisine/tags, rating, price range/metadata.
+  - Confirmed fields: `id`, `name`, `city`, `cuisine`, `rating`, `lat`, `lng`, `is_open`, `open_hours`, `description` (stored in DB, **never** sent in MCP output).
 - **`data/dishes.json` (3,000 records, IDs `D0001`–`D3000`)**
-  - Confirmed from contract/rules: `id`, `allergens`, `prep_minutes`.
-  - Additional fields verified in Phase 1 seed: e.g., restaurant reference, name, price, diet/veg/egg/jain flags, category/description.
+  - Confirmed fields: `id`, `restaurant_id`, `name`, `category`, `price`, `diet_type`, `jain_friendly`, `allergens`, `prep_minutes`, `description`.
 - **`data/intents.json` (40 records)**
-  - Natural-language evaluation intents used by the eval suite (Phase 7). Exact keys verified when building the eval runner.
+  - Natural-language evaluation intents used by the eval suite.
 
 ## Locked Design Rules
 

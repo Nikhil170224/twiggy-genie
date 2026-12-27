@@ -1,6 +1,6 @@
 # Project State — Twiggy Genie
 
-Last updated: 27 Dec 2026 (all phases complete, final verify + submit today)
+Last updated: 27 Dec 2026 (all phases complete; voice bonus live; final verify + submit today)
 Repo: https://github.com/Nikhil170224/twiggy-genie
 Live: https://twiggy-genie-one-kappa.vercel.app
 
@@ -18,6 +18,7 @@ Score: 50% project + 50% AI walkthrough (link 1-24h after submit,
 - [x] Phase 5 (24 Dec): full MCP server, 12 tools, contract test, Gemini spike. Commit 6eb4f8f.
 - [x] Phase 6 (24-25 Dec): Genie streaming chat over own /mcp, tool chips, cart panel, order polling. Commits 1500c3d + e026195. Live Hinglish order placed.
 - [x] Phase 7 (26-27 Dec): polish (latest-order items, refresh feedback, ask before clearing cart), Previous Orders history with fold/unfold, final README, evals. Commits a32ce80, f3a0199, 64f1dfb.
+- [x] Phase 8 (27 Dec): final QA fixes by Nikhil — retry-after-error fix, long-chat trim, Previous Orders popup with direct cancel, error dismiss button, voice ordering bonus (Groq Whisper + Indian voice replies), profile-to-chat link. Commits a9dd0e2, 2b8ead9, 9b6461e. Live MCP contract 16/16, live voice verified.
 
 ## Test evidence
 - Commerce smoke 20/20, confirmation/lifecycle 16/16, MCP contract 16/16.
@@ -28,8 +29,9 @@ Score: 50% project + 50% AI walkthrough (link 1-24h after submit,
 
 ## Known limitation
 One restaurant per order (deliberate v1 constraint, like real delivery
-apps). Future work: multi-restaurant split checkout. Genie asks before
-clearing a cart on restaurant switch.
+apps). Forgot-password is not implemented (no email sending); demo guest
+instant signup cover judges. Future work: multi-restaurant split checkout.
+Genie asks before clearing a cart on restaurant switch.
 
 ## Deploy
 Manual `vercel --prod` (auto-deploy off). No secrets in repo.
