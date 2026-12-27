@@ -801,18 +801,28 @@ export default function GeniePage() {
           </div>
 
           {error && (
-            <div className="mx-4 mb-2 flex items-center justify-between gap-3 rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+            <div className="mx-4 mb-2 flex items-start justify-between gap-3 rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
               <span>{error}</span>
-              {lastUserText && (
+              <div className="flex shrink-0 items-center gap-2">
+                {lastUserText && (
+                  <button
+                    type="button"
+                    onClick={() => sendTurn(lastUserText, true)}
+                    disabled={busy}
+                    className="rounded border border-red-400 px-2 py-1 text-xs font-medium disabled:opacity-50"
+                  >
+                    Retry
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => sendTurn(lastUserText, true)}
-                  disabled={busy}
-                  className="shrink-0 rounded border border-red-400 px-2 py-1 text-xs font-medium disabled:opacity-50"
+                  aria-label="Dismiss error"
+                  onClick={() => setError(null)}
+                  className="cursor-pointer rounded px-1.5 py-0.5 text-sm leading-none hover:bg-red-100 dark:hover:bg-red-900/60"
                 >
-                  Retry
+                  ×
                 </button>
-              )}
+              </div>
             </div>
           )}
 
